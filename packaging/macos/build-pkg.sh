@@ -7,9 +7,14 @@
 #
 #   bash packaging/macos/build-pkg.sh
 #
-# The result is dist/easydlna-<version>-<architecture>.pkg. It installs the
-# program in /usr/local/lib/easydlna and the command in /usr/local/bin/easydlna.
-# After installing, run "easydlna setup" to start it at login.
+# The result is dist/easydlna-<version>-<architecture>.pkg. It installs:
+#
+#   /usr/local/lib/easydlna            the server (the "easydlna" command)
+#   /usr/local/bin/easydlna            link to the command
+#   /Applications/Easy DLNA Server.app the menu bar application and Settings
+#
+# After installing, run "easydlna setup" to start the server at login, then
+# open "Easy DLNA Server" from Applications.
 #
 # Without an Apple Developer ID the package is not signed: macOS asks the user
 # to confirm it (right-click the package, then Open). To sign it, set:
@@ -18,7 +23,10 @@
 #
 # Optional environment variables:
 #   VERSION      package version (default: app_version.py)
-#   BINARY_DIR   use an already built PyInstaller folder instead of building
+#   BINARY_DIR   use an already built PyInstaller folder of the server
+#                instead of building it
+#   APP_DIR      use an already built "Easy DLNA Server.app" instead of
+#                building it
 
 set -euo pipefail
 
@@ -37,22 +45,35 @@ ARCH="$(uname -m)"
 BUILD="$ROOT/build/macos"
 PAYLOAD="$BUILD/payload"
 OUTPUT="$ROOT/dist/easydlna-${VERSION}-${ARCH}.pkg"
+APP_NAME="Easy DLNA Server.app"
 
 echo "==> Easy DLNA Server $VERSION ($ARCH)"
 
 rm -rf "$BUILD"
 mkdir -p "$BUILD" "$ROOT/dist"
 
-# 1. Freeze the program (unless a built folder was given).
-if [ -z "${BINARY_DIR:-}" ]; then
-    echo "==> Building the program with PyInstaller"
+# 1. Freeze the programs (unless built folders were given).
+if [ -z "${BINARY_DIR:-}" ] || [ -z "${APP_DIR:-}" ]; then
+    echo "==> Installing the build tools"
     python3 -m venv "$BUILD/venv"
     "$BUILD/venv/bin/pip" install --quiet --upgrade pip
     "$BUILD/venv/bin/pip" install --quiet -r requirements-dev.txt
+fi
+
+if [ -z "${BINARY_DIR:-}" ]; then
+    echo "==> Building the server with PyInstaller"
     "$BUILD/venv/bin/pyinstaller" --noconfirm --clean \
         --distpath "$BUILD/dist" --workpath "$BUILD/work" \
         packaging/easydlna.spec
     BINARY_DIR="$BUILD/dist/easydlna"
+fi
+
+if [ -z "${APP_DIR:-}" ]; then
+    echo "==> Building the menu bar application with PyInstaller"
+    "$BUILD/venv/bin/pyinstaller" --noconfirm --clean \
+        --distpath "$BUILD/app-dist" --workpath "$BUILD/app-work" \
+        packaging/macos/menubar.spec
+    APP_DIR="$BUILD/app-dist/$APP_NAME"
 fi
 
 if [ ! -x "$BINARY_DIR/easydlna" ]; then
@@ -60,12 +81,21 @@ if [ ! -x "$BINARY_DIR/easydlna" ]; then
     exit 1
 fi
 
+for program in menubar easydlna-settings; do
+    if [ ! -x "$APP_DIR/Contents/MacOS/$program" ]; then
+        echo "error: $APP_DIR/Contents/MacOS/$program not found or not executable" >&2
+        exit 1
+    fi
+done
+
 # 2. Package layout.
 echo "==> Assembling the package"
-mkdir -p "$PAYLOAD/usr/local/lib/easydlna" "$PAYLOAD/usr/local/bin" "$PAYLOAD/usr/local/share/doc/easydlna"
+mkdir -p "$PAYLOAD/usr/local/lib/easydlna" "$PAYLOAD/usr/local/bin" "$PAYLOAD/usr/local/share/doc/easydlna" "$PAYLOAD/Applications"
 
 cp -a "$BINARY_DIR/." "$PAYLOAD/usr/local/lib/easydlna/"
 ln -s ../lib/easydlna/easydlna "$PAYLOAD/usr/local/bin/easydlna"
+
+cp -a "$APP_DIR" "$PAYLOAD/Applications/$APP_NAME"
 
 [ -f LICENSE ] && cp LICENSE "$PAYLOAD/usr/local/share/doc/easydlna/LICENSE"
 [ -f README.md ] && cp README.md "$PAYLOAD/usr/local/share/doc/easydlna/README.md"
@@ -93,3 +123,4 @@ fi
 echo
 echo "Done: $OUTPUT"
 echo "Install it by opening it, then run: easydlna setup"
+echo "Then open \"Easy DLNA Server\" from Applications."

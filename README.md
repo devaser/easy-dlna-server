@@ -1,7 +1,7 @@
 
 # Easy DLNA Server
 
-A lightweight DLNA/UPnP media server originally built for Windows and ported to Linux and macOS. It is optimized for modern Samsung Tizen TVs, though it should work with any standard DLNA client. It runs as a background service (Windows service), shares your selected folders with devices on your local network (TVs, game consoles, media players), and includes a system tray app for easy control.
+A lightweight DLNA/UPnP media server originally built for Windows and ported to Linux and macOS. It is optimized for modern Samsung Tizen TVs, though it should work with any standard DLNA client. It runs as a background service (Windows service), shares your selected folders with devices on your local network (TVs, game consoles, media players), and includes a system tray app (Windows) and a menu bar app (macOS) for easy control.
 There is no transcoding yet, though external SRT subtitles are supported.
 
 Roadmap / Planned Features
@@ -19,8 +19,10 @@ Roadmap / Planned Features
 |---|---|
 | `EasyDLNAService.exe` | The Windows service: SSDP discovery (UDP 1900) and the HTTP media server (TCP 8200 by default, configurable). |
 | `EasyDLNATray.exe` | System tray app: start/stop the service, scan the library, open settings, open the service log. |
-| `EasyDLNASettings.exe` | Settings window (shared folders). |
+| `EasyDLNASettings.exe` | Settings window (shared folders and HTTP port). |
 | `EasyDLNAScanner.exe` | Scans the shared folders and updates the media library. |
+
+On macOS, `Easy DLNA Server.app` holds the menu bar app and the Settings window, and the `easydlna` command is the server.
 
 ## Install
 
@@ -93,12 +95,19 @@ The HTTP port is 8200 by default. Change it with `easydlna port NUMBER`; the ser
 
 To remove the package: `sudo apt remove easydlna` (or `purge` to also delete the data of the system service).
 
-## Install on macOS (experimental, basic tests worked)
+## Install on macOS (experimental)
 
 1. Download `easydlna-<version>-<architecture>.pkg` and open it. The package is not signed, so macOS asks you to confirm it (right-click the package, then Open).
-2. Run `easydlna setup` to start it when you log in, then `easydlna folders add ~/Movies`.
+2. Run `easydlna setup` to start the server when you log in.
+3. Open **Easy DLNA Server** from Applications. It has no window: it puts an icon in the menu bar.
 
-macOS supports the user service only. The first time, the macOS firewall asks for permission: choose Allow.
+The menu bar icon has the same menu as the Windows tray: the state of the service, start and stop, scan the library, Settings (shared folders and HTTP port), the service log and Quit. Settings saves the folders, scans the library and restarts the server if you change the port. It starts the server if it was stopped.
+
+To have the menu bar icon at login, add **Easy DLNA Server** in System Settings, General, Login Items.
+
+macOS supports the user service only. The first time, the macOS firewall asks for permission: choose Allow. When the server first reads a folder such as Movies, macOS also asks for access to it: choose Allow. If you changed the folders and the question did not appear, restart the service with `easydlna restart`.
+
+You can also manage everything from Terminal: `easydlna folders add ~/Movies`, `easydlna status`, `easydlna logs -f` and the other commands listed in the Linux section.
 
 ## Subtitles
 
@@ -114,6 +123,10 @@ Movie.pt-BR.srt
 
 - **Samsung TVs** can use only one external subtitle, so they get the first one: the file without a language, or else the first by name.
 - **LG (webOS) and other standard DLNA clients** get every subtitle. The language is part of the subtitle URL (for example `es.srt`), but most TVs do not show it, so the tracks usually appear as "Subtitle 1, 2, 3". Results vary by TV model.
+
+## Shared folders
+
+Add or remove shared folders in Settings (Windows and macOS) or with `easydlna folders` (Linux and macOS). The server notices the change by itself, without restarting, and lists the folders in its log.
 
 ## Troubleshooting
 
@@ -184,11 +197,11 @@ The packages are built with PyInstaller on the system they are meant for (a pack
 sudo apt install python3 python3-venv
 bash packaging/linux/build-deb.sh          # creates dist/easydlna_<version>_<architecture>.deb
 
-# macOS
+# macOS (builds the server and Easy DLNA Server.app)
 bash packaging/macos/build-pkg.sh          # creates dist/easydlna-<version>-<architecture>.pkg
 ```
 
-To run from source on Linux or macOS: `python3 -m venv .venv`, `.venv/bin/pip install -r requirements.txt` and `.venv/bin/python easydlna.py setup`.
+To run from source on Linux or macOS: `python3 -m venv .venv`, `.venv/bin/pip install -r requirements.txt` and `.venv/bin/python easydlna.py setup`. On macOS, the menu bar app from source is `.venv/bin/python menubar.py`.
 
 ### Windows installer
 
@@ -202,11 +215,11 @@ GitHub Actions builds and tests every package. To make a release:
 2. Commit, then create and push the tag:
 
    ```
-   git tag v0.3.3
-   git push origin main v0.3.3
+   git tag v0.4.0
+   git push origin main v0.4.0
    ```
 
-3. The **Release** workflow builds the Windows installer, the `.deb` packages for amd64 and arm64, and the macOS `.pkg` packages for Apple silicon and Intel. It installs each package and checks that the server answers. If everything passes, it creates a **draft** release with the files and a `SHA256SUMS.txt`. Review it on GitHub and publish it.
+3. The **Release** workflow builds the Windows installer, the `.deb` packages for amd64 and arm64, and the macOS `.pkg` packages for Apple silicon and Intel. It installs each package and checks that the server answers (on macOS it also checks that the menu bar app is installed). If everything passes, it creates a **draft** release with the files and a `SHA256SUMS.txt`. Review it on GitHub and publish it.
 
 The **CI** workflow checks every push and pull request: Python and shell syntax, matching versions, and that the server runs from source. The **Release** workflow can also be started by hand from the Actions tab to test the builds without making a release.
 

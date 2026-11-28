@@ -2,11 +2,12 @@
 # Copyright (C) 2026 devaser (https://github.com/devaser)
 
 import asyncio
+import os
 
 import power
 
 from app_settings import get_http_port
-from database.db import initialize, get_shared_folders
+from database.db import CONFIG_FILE, initialize, get_shared_folders
 from media.scanner import scan_library
 from server.http_server import start_http_server
 from server.device import DEVICE_UUID
@@ -15,6 +16,81 @@ from server.ssdp import start_ssdp
 
 SERVER_NAME = "Easy DLNA Server"
 SERVER_VERSION = "0.3"
+
+# Seconds between checks of shared_folders.json while the server runs.
+FOLDERS_CHECK_INTERVAL = 5
+
+
+def config_signature():
+    """Changes whenever shared_folders.json is replaced or edited."""
+
+    try:
+        info = os.stat(CONFIG_FILE)
+    except OSError:
+        return None
+
+    return (info.st_mtime_ns, info.st_size)
+
+
+def probe_folder(folder):
+    """
+    Read the folder like a client would. On macOS this is what makes the
+    system ask for permission, in the name of this service.
+    """
+
+    try:
+        with os.scandir(folder) as entries:
+            next(entries, None)
+    except OSError as error:
+        return f"not readable: {error}"
+
+    return "readable"
+
+
+def list_shared_folders(folders):
+
+    if not folders:
+        print("[WARNING] No valid shared folders configured.")
+        return
+
+    for folder in folders:
+        print(f"[MEDIA]   {folder} ({probe_folder(folder)})")
+
+
+async def watch_shared_folders(interval=FOLDERS_CHECK_INTERVAL):
+    """
+    Reload the list of shared folders when the configuration changes, without
+    restarting the service. The HTTP server reads the folders on every
+    request, so only the log and the folder access check are needed here.
+    """
+
+    last = config_signature()
+
+    while True:
+
+        await asyncio.sleep(interval)
+
+        try:
+
+            current = config_signature()
+
+            if current == last:
+                continue
+
+            last = current
+
+            print("[MEDIA] Shared folders configuration changed.")
+            print("[MEDIA] Configured shared folders:")
+
+            folders = await asyncio.to_thread(get_shared_folders)
+
+            await asyncio.to_thread(list_shared_folders, folders)
+
+        except asyncio.CancelledError:
+            raise
+
+        except Exception as error:
+            print(f"[ERROR] Could not reload the shared folders: {error}")
 
 
 async def main(stop_event=None):
@@ -39,11 +115,7 @@ async def main(stop_event=None):
     print()
     print("[MEDIA] Configured shared folders:")
 
-    if shared_folders:
-        for folder in shared_folders:
-            print(f"[MEDIA]   {folder}")
-    else:
-        print("[WARNING] No valid shared folders configured.")
+    await asyncio.to_thread(list_shared_folders, shared_folders)
 
     # 3. Scan media library
     #
@@ -81,6 +153,7 @@ async def main(stop_event=None):
     ssdp_transport = None
     notify_socket = None
     notify_task = None
+    folders_task = None
 
     # Keeps Windows awake while media is being streamed (see power.py).
     power.start()
@@ -96,6 +169,9 @@ async def main(stop_event=None):
             notify_socket,
             notify_task
         ) = await start_ssdp()
+
+        # 6. Watch the shared folders configuration
+        folders_task = asyncio.create_task(watch_shared_folders())
 
         print()
         print("=" * 50)
@@ -128,13 +204,15 @@ async def main(stop_event=None):
 
         power.stop()
 
-        if notify_task is not None:
-            notify_task.cancel()
+        for task in (folders_task, notify_task):
 
-            try:
-                await notify_task
-            except asyncio.CancelledError:
-                pass
+            if task is not None:
+                task.cancel()
+
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
 
         if ssdp_transport is not None:
             ssdp_transport.close()

@@ -4,6 +4,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tkinter as tk
@@ -20,6 +21,7 @@ from app_settings import (
     validate_port
 )
 from platform_paths import get_data_dir
+from process_env import clean_environment
 from scan_lock import SCAN_BUSY_EXIT_CODE
 
 
@@ -47,6 +49,14 @@ BASE_DIR = (
 SCAN_EXECUTABLE = BASE_DIR / "EasyDLNAScanner.exe"
 SCAN_SCRIPT = BASE_DIR / "scan_library.py"
 
+# Linux and macOS: where the packages install the "easydlna" command. An
+# application started from Finder has a short PATH, so these are tried too.
+EASYDLNA_COMMAND_CANDIDATES = (
+    "/usr/local/bin/easydlna",
+    "/usr/local/lib/easydlna/easydlna",
+    "/usr/bin/easydlna"
+)
+
 SCAN_POLL_INTERVAL_MS = 1000
 
 SERVICE_NAME = "EasyDLNAServer"
@@ -56,6 +66,59 @@ CREATE_NO_WINDOW = getattr(
     "CREATE_NO_WINDOW",
     0
 )
+
+
+def easydlna_command():
+
+    """
+    The installed "easydlna" command (Linux and macOS). It is not the
+    program running this window, which is only the Settings application.
+    """
+
+    found = shutil.which("easydlna")
+
+    candidates = ([found] if found else []) + list(
+        EASYDLNA_COMMAND_CANDIDATES
+    )
+
+    for candidate in candidates:
+
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+
+    raise FileNotFoundError(
+        "The easydlna command was not found. "
+        "Install the Easy DLNA Server package."
+    )
+
+
+def restart_macos_service():
+
+    """
+    Restarts the macOS LaunchAgent without waiting for it. Returns False if
+    the service is not installed or launchctl cannot be run.
+    """
+
+    if sys.platform != "darwin":
+        return False
+
+    import launchd_service
+
+    if not launchd_service.is_installed():
+        return False
+
+    try:
+        subprocess.Popen(
+            launchd_service.control_command("restart"),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=clean_environment()
+        )
+
+    except OSError:
+        return False
+
+    return True
 
 
 class SharedFoldersApp:
@@ -370,7 +433,7 @@ class SharedFoldersApp:
         if os.name != "nt":
 
             if FROZEN:
-                return [sys.executable, "scan"]
+                return [easydlna_command(), "scan"]
 
             return [
                 sys.executable,
@@ -432,7 +495,12 @@ class SharedFoldersApp:
                     cwd=str(BASE_DIR),
                     stdout=log,
                     stderr=subprocess.STDOUT,
-                    creationflags=CREATE_NO_WINDOW
+                    creationflags=CREATE_NO_WINDOW,
+                    env=(
+                        clean_environment()
+                        if os.name != "nt"
+                        else None
+                    )
                 )
 
         except OSError as error:
@@ -540,6 +608,14 @@ class SharedFoldersApp:
             return f"The new HTTP port could not be saved: {error}"
 
         if os.name != "nt":
+
+            # macOS: restart the LaunchAgent, as the service does on Windows.
+            if restart_macos_service():
+                return (
+                    f"The HTTP port is now {port}. The server is "
+                    "restarting to apply it."
+                )
+
             return (
                 f"The HTTP port is now {port}. Restart the service to "
                 "apply it: easydlna restart"

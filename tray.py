@@ -3,8 +3,9 @@
 #
 # Easy DLNA Server - system tray application.
 #
-# NOTE: SERVICE_NAME, the data directory name and the EASYDLNA_DATA_DIR
-# environment variable must match the ones used by service.py.
+# NOTE: the data directory name and the EASYDLNA_DATA_DIR environment
+# variable must match the ones used by service.py. The service itself is
+# started and stopped through service_control.py.
 
 import os
 import re
@@ -17,11 +18,11 @@ import time
 from pathlib import Path
 
 import pystray
-import win32service
 
 from PIL import Image, ImageDraw
 
 from scan_lock import SCAN_BUSY_EXIT_CODE
+from service_control import control_service, get_service_state
 
 
 # ---------------------------------------------------------
@@ -76,12 +77,9 @@ SCAN_LOG_FILE = LOG_DIR / "scan.log"
 
 
 # ---------------------------------------------------------
-# WINDOWS SERVICE
+# SERVICE MONITORING
 # ---------------------------------------------------------
 
-SERVICE_NAME = "EasyDLNAServer"
-
-SERVICE_TIMEOUT = 30
 MONITOR_INTERVAL = 3
 
 
@@ -162,200 +160,6 @@ def is_image_running(image_name):
         result is not None
         and image_name.lower() in result.stdout.lower()
     )
-
-
-# ---------------------------------------------------------
-# WINDOWS SERVICE CONTROL
-# ---------------------------------------------------------
-
-def open_service(access):
-
-    manager_handle = win32service.OpenSCManager(
-        None,
-        None,
-        win32service.SC_MANAGER_CONNECT
-    )
-
-    try:
-
-        service_handle = win32service.OpenService(
-            manager_handle,
-            SERVICE_NAME,
-            access
-        )
-
-        return manager_handle, service_handle
-
-    except Exception:
-
-        win32service.CloseServiceHandle(
-            manager_handle
-        )
-
-        raise
-
-
-def close_service(manager_handle, service_handle):
-
-    if service_handle is not None:
-
-        try:
-            win32service.CloseServiceHandle(
-                service_handle
-            )
-        except Exception:
-            pass
-
-    if manager_handle is not None:
-
-        try:
-            win32service.CloseServiceHandle(
-                manager_handle
-            )
-        except Exception:
-            pass
-
-
-def get_service_state():
-
-    manager_handle = None
-    service_handle = None
-
-    try:
-
-        manager_handle, service_handle = open_service(
-            win32service.SERVICE_QUERY_STATUS
-        )
-
-        status = win32service.QueryServiceStatus(
-            service_handle
-        )
-
-        states = {
-            win32service.SERVICE_STOPPED: "Stopped",
-            win32service.SERVICE_START_PENDING: "Starting",
-            win32service.SERVICE_STOP_PENDING: "Stopping",
-            win32service.SERVICE_RUNNING: "Running",
-            win32service.SERVICE_CONTINUE_PENDING: "Starting",
-            win32service.SERVICE_PAUSE_PENDING: "Stopping",
-            win32service.SERVICE_PAUSED: "Paused"
-        }
-
-        return states.get(status[1], "Unknown")
-
-    except Exception as error:
-
-        if (
-            getattr(error, "winerror", None) == 1060
-            or (
-                getattr(error, "args", None)
-                and error.args[0] == 1060
-            )
-        ):
-            return "Not installed"
-
-        return "Unavailable"
-
-    finally:
-
-        close_service(
-            manager_handle,
-            service_handle
-        )
-
-
-def control_service(action):
-
-    manager_handle = None
-    service_handle = None
-
-    try:
-
-        if action == "start":
-
-            access = (
-                win32service.SERVICE_QUERY_STATUS
-                | win32service.SERVICE_START
-            )
-
-            expected_state = win32service.SERVICE_RUNNING
-
-        elif action == "stop":
-
-            access = (
-                win32service.SERVICE_QUERY_STATUS
-                | win32service.SERVICE_STOP
-            )
-
-            expected_state = win32service.SERVICE_STOPPED
-
-        else:
-
-            return False, "Unknown service operation."
-
-        manager_handle, service_handle = open_service(
-            access
-        )
-
-        status = win32service.QueryServiceStatus(
-            service_handle
-        )
-
-        current_state = status[1]
-
-        if action == "start":
-
-            if current_state == win32service.SERVICE_RUNNING:
-                return True, "The server is already running."
-
-            if current_state != win32service.SERVICE_STOPPED:
-                return False, "The service is not stopped."
-
-            win32service.StartService(
-                service_handle,
-                []
-            )
-
-        else:
-
-            if current_state == win32service.SERVICE_STOPPED:
-                return True, "The server is already stopped."
-
-            if current_state != win32service.SERVICE_RUNNING:
-                return False, "The service is not running."
-
-            win32service.ControlService(
-                service_handle,
-                win32service.SERVICE_CONTROL_STOP
-            )
-
-        for _ in range(SERVICE_TIMEOUT * 2):
-
-            status = win32service.QueryServiceStatus(
-                service_handle
-            )
-
-            if status[1] == expected_state:
-
-                if action == "start":
-                    return True, "Easy DLNA Server started successfully."
-
-                return True, "Easy DLNA Server stopped successfully."
-
-            threading.Event().wait(0.5)
-
-        return False, "The service operation timed out."
-
-    except Exception as error:
-
-        return False, str(error)
-
-    finally:
-
-        close_service(
-            manager_handle,
-            service_handle
-        )
 
 
 # ---------------------------------------------------------
