@@ -3,15 +3,16 @@
 #
 # Easy DLNA Server - macOS menu bar application.
 #
-# The macOS counterpart of tray.py: it starts and stops the LaunchAgent,
-# scans the library, opens Settings and shows the service log. The service
-# itself is controlled through service_control.py.
+# The macOS counterpart of tray.py: it installs, starts and stops the
+# LaunchAgent, scans the library, opens Settings and shows the service log.
+# The service itself is controlled through service_control.py.
 #
 # NOTE: the data directory comes from platform_paths.py, the same one used by
 # the service, so the logs and the lock file are in the same place.
 
 import fcntl
 import os
+import plistlib
 import re
 import signal
 import subprocess
@@ -67,8 +68,12 @@ DATA_DIR = get_data_dir()
 LOG_DIR = DATA_DIR / "logs"
 
 SCAN_LOG_FILE = LOG_DIR / "scan.log"
+MENUBAR_LOG_FILE = LOG_DIR / "menubar.log"
 
 LOCK_FILE = DATA_DIR / "menubar.lock"
+
+# Created the first time the menu bar application runs.
+FIRST_RUN_FILE = DATA_DIR / "config" / "menubar_first_run.txt"
 
 # The service writes its log where launchd sends its output.
 SERVICE_LOG_FILE = launchd_service.log_path()
@@ -84,6 +89,15 @@ MONITOR_INTERVAL = 3
 # before it is forced to close.
 SETTINGS_CLOSE_TIMEOUT = 5
 
+# Seconds to wait for "easydlna install-service".
+INSTALL_TIMEOUT = 60
+
+# The menu bar application is started at login by its own LaunchAgent.
+LOGIN_LABEL = "com.devaser.easydlna.menubar"
+
+# The menu bar log is emptied when it grows over this size (bytes).
+MAX_LOG_SIZE = 200 * 1024
+
 
 # ---------------------------------------------------------
 # GLOBAL STATE
@@ -96,16 +110,55 @@ SCAN_ACTION_LOCK = threading.Lock()
 SCAN_PROCESS_LOCK = threading.Lock()
 SETTINGS_PROCESS_LOCK = threading.Lock()
 STATE_LOCK = threading.Lock()
+LOG_LOCK = threading.Lock()
 
 SCAN_PROCESS = None
 SETTINGS_PROCESS = None
 
-# The menu is built by the main thread, which must not wait for launchctl,
-# so it shows the last state read by the monitor thread.
+# Last state read by the monitor thread. The menu of macOS is built by the
+# main thread, which must not wait for launchctl, so it shows this value.
 SERVICE_STATE = "Unknown"
 
 # Keeps the lock file open (and so locked) while the application runs.
 LOCK_HANDLE = None
+
+
+# ---------------------------------------------------------
+# LOG
+# ---------------------------------------------------------
+
+def log(message):
+
+    """
+    Writes a line to menubar.log (and to the console). It helps to find out
+    why something did not work, because the notifications are easy to miss.
+    """
+
+    line = time.strftime("%Y-%m-%d %H:%M:%S ") + message
+
+    print(line, flush=True)
+
+    try:
+
+        with LOG_LOCK:
+
+            LOG_DIR.mkdir(parents=True, exist_ok=True)
+
+            if (
+                MENUBAR_LOG_FILE.is_file()
+                and MENUBAR_LOG_FILE.stat().st_size > MAX_LOG_SIZE
+            ):
+                MENUBAR_LOG_FILE.write_text("", encoding="utf-8")
+
+            with open(
+                MENUBAR_LOG_FILE,
+                "a",
+                encoding="utf-8"
+            ) as file:
+                file.write(line + "\n")
+
+    except OSError:
+        pass
 
 
 # ---------------------------------------------------------
@@ -169,17 +222,63 @@ def cached_service_state():
 # NOTIFICATIONS AND REFRESH
 # ---------------------------------------------------------
 
+def applescript_text(text):
+
+    return (
+        '"'
+        + str(text).replace("\\", "\\\\").replace('"', '\\"')
+        + '"'
+    )
+
+
 def notify(icon, message):
 
-    try:
+    """
+    Shows a notification. The notification of pystray is not reliable on
+    macOS, so the system one is used (through osascript) and the one of
+    pystray only if that fails.
+    """
 
-        icon.notify(
-            message,
-            "Easy DLNA Server"
-        )
+    log(f"[NOTIFY] {message}")
 
-    except Exception:
-        pass
+    def worker():
+
+        try:
+
+            result = subprocess.run(
+                [
+                    "osascript",
+                    "-e",
+                    "display notification "
+                    + applescript_text(message)
+                    + " with title "
+                    + applescript_text("Easy DLNA Server")
+                ],
+                capture_output=True,
+                timeout=10,
+                env=clean_environment()
+            )
+
+            if result.returncode == 0:
+                return
+
+        except Exception:
+            pass
+
+        try:
+
+            icon.notify(
+                message,
+                "Easy DLNA Server"
+            )
+
+        except Exception:
+            pass
+
+    threading.Thread(
+        target=worker,
+        daemon=True
+    ).start()
 
 
 def refresh_icon(icon):
@@ -201,8 +300,119 @@ def refresh_icon(icon):
 
 
 # ---------------------------------------------------------
-# SERVICE START / STOP ACTIONS
+# INSTALL, START AND STOP THE SERVICE
 # ---------------------------------------------------------
+
+def easydlna_command():
+
+    """The installed "easydlna" command, which has the other commands."""
+
+    from shutil import which
+
+    found = which("easydlna")
+
+    candidates = ([found] if found else []) + list(
+        EASYDLNA_COMMAND_CANDIDATES
+    )
+
+    for candidate in candidates:
+
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+
+    raise FileNotFoundError(
+        "The easydlna command was not found. "
+        "Install the Easy DLNA Server package."
+    )
+
+
+def install_service():
+
+    """
+    Installs the LaunchAgent of the server, as "easydlna install-service"
+    does, so nobody has to use Terminal. Returns (success, message).
+    """
+
+    try:
+
+        if FROZEN:
+            command = [easydlna_command(), "install-service"]
+        else:
+            command = [
+                sys.executable,
+                str(BASE_DIR / "easydlna.py"),
+                "install-service"
+            ]
+
+        log("[SERVICE] Installing the service: " + " ".join(command))
+
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=INSTALL_TIMEOUT,
+            env=clean_environment()
+        )
+
+    except (OSError, subprocess.SubprocessError) as error:
+
+        log(f"[SERVICE] Install failed: {error}")
+
+        return False, f"Could not install the service: {error}"
+
+    output = ((result.stdout or "") + (result.stderr or "")).strip()
+
+    if output:
+        log("[SERVICE] " + output.replace("\n", " | "))
+
+    if result.returncode != 0:
+
+        last_line = output.splitlines()[-1] if output else ""
+
+        return False, (
+            f"Could not install the service (code {result.returncode}). "
+            f"{last_line}"
+        ).strip()
+
+    return True, "Easy DLNA Server service installed."
+
+
+def start_service():
+
+    """
+    Starts the service; installs it first if it is not installed yet.
+    Returns (success, message).
+    """
+
+    state = get_service_state()
+
+    log(f"[SERVICE] Start requested (state: {state})")
+
+    if state == "Not installed":
+
+        success, message = install_service()
+
+        if not success:
+            return False, message
+
+    success, message = control_service("start")
+
+    log(f"[SERVICE] Start result: {success} - {message}")
+
+    return success, message
+
+
+def stop_service():
+
+    log(f"[SERVICE] Stop requested (state: {get_service_state()})")
+
+    success, message = control_service("stop")
+
+    log(f"[SERVICE] Stop result: {success} - {message}")
+
+    return success, message
+
 
 def run_service_action(icon, action):
 
@@ -222,9 +432,14 @@ def run_service_action(icon, action):
 
         try:
 
-            success, message = control_service(action)
+            if action == "start":
+                success, message = start_service()
+            else:
+                success, message = stop_service()
 
         except Exception as error:
+
+            log(f"[SERVICE] Error: {error!r}")
 
             success = False
             message = str(error)
@@ -282,23 +497,19 @@ def auto_start_service(icon):
 
             state = read_service_state()
 
-            if state == "Stopped":
+            log(f"[SERVICE] Menu bar started (state: {state})")
+
+            # Not installed: this is the first time (the package does not
+            # install the service), so install it and start it.
+            if state in ("Stopped", "Not installed"):
 
                 should_notify = True
 
-                success, message = control_service(
-                    "start"
-                )
-
-            elif state == "Not installed":
-
-                should_notify = True
-                message = (
-                    "Easy DLNA Server service is not installed. "
-                    "Run: easydlna setup"
-                )
+                success, message = start_service()
 
         except Exception as error:
+
+            log(f"[SERVICE] Error: {error!r}")
 
             should_notify = True
             message = str(error)
@@ -319,6 +530,130 @@ def auto_start_service(icon):
         target=worker,
         daemon=True
     ).start()
+
+
+# ---------------------------------------------------------
+# START AT LOGIN
+# ---------------------------------------------------------
+
+def login_plist_path():
+
+    return Path.home() / "Library" / "LaunchAgents" / f"{LOGIN_LABEL}.plist"
+
+
+def login_program_arguments():
+
+    """The command that opens this application when the user logs in."""
+
+    executable = Path(sys.executable).resolve()
+
+    if FROZEN:
+
+        for parent in executable.parents:
+
+            if parent.suffix == ".app":
+                return ["/usr/bin/open", "-a", str(parent)]
+
+        return [str(executable)]
+
+    return [sys.executable, str(Path(__file__).resolve())]
+
+
+def login_item_enabled():
+
+    try:
+        return login_plist_path().is_file()
+    except OSError:
+        return False
+
+
+def set_login_item(enabled):
+
+    """Creates or removes the LaunchAgent that starts this application."""
+
+    path = login_plist_path()
+
+    if enabled:
+
+        path.parent.mkdir(parents=True, exist_ok=True)
+
+        path.write_bytes(
+            plistlib.dumps({
+                "Label": LOGIN_LABEL,
+                "ProgramArguments": login_program_arguments(),
+                "RunAtLoad": True,
+                "LimitLoadToSessionType": "Aqua",
+                "ProcessType": "Interactive"
+            })
+        )
+
+        path.chmod(0o644)
+
+        log(f"[LOGIN] Start at login enabled: {path}")
+
+        return
+
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+
+    log("[LOGIN] Start at login disabled.")
+
+
+def toggle_login_item(icon, item):
+
+    try:
+
+        enable = not login_item_enabled()
+
+        set_login_item(enable)
+
+        notify(
+            icon,
+            "Easy DLNA Server will start when you log in."
+            if enable
+            else "Easy DLNA Server will not start when you log in."
+        )
+
+        try:
+            icon.update_menu()
+        except Exception:
+            pass
+
+    except OSError as error:
+
+        notify(
+            icon,
+            f"Could not change start at login: {error}"
+        )
+
+
+def login_item_checked(item):
+
+    return login_item_enabled()
+
+
+def first_run_setup():
+
+    """
+    The first time this application runs, it is set to start at login (it can
+    be turned off in the menu). Afterwards the choice of the user is kept.
+    """
+
+    try:
+
+        if FIRST_RUN_FILE.exists():
+            return
+
+        FIRST_RUN_FILE.parent.mkdir(parents=True, exist_ok=True)
+        FIRST_RUN_FILE.write_text("done\n", encoding="utf-8")
+
+        if not login_item_enabled():
+            set_login_item(True)
+
+    except OSError as error:
+        log(f"[LOGIN] Could not set start at login: {error}")
 
 
 # ---------------------------------------------------------
@@ -401,6 +736,8 @@ def open_settings(icon, item):
 
     except Exception as error:
 
+        log(f"[SETTINGS] Error: {error!r}")
+
         notify(
             icon,
             f"Could not open settings: {error}"
@@ -480,29 +817,6 @@ def open_log(icon, item):
 # LIBRARY SCANNER
 # ---------------------------------------------------------
 
-def easydlna_command():
-
-    """The installed "easydlna" command, which has the "scan" command."""
-
-    from shutil import which
-
-    found = which("easydlna")
-
-    candidates = ([found] if found else []) + list(
-        EASYDLNA_COMMAND_CANDIDATES
-    )
-
-    for candidate in candidates:
-
-        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-            return candidate
-
-    raise FileNotFoundError(
-        "The easydlna command was not found. "
-        "Install the Easy DLNA Server package."
-    )
-
-
 def append_scan_log(output):
 
     LOG_DIR.mkdir(
@@ -514,14 +828,14 @@ def append_scan_log(output):
         SCAN_LOG_FILE,
         "a",
         encoding="utf-8"
-    ) as log:
+    ) as log_file:
 
-        log.write(output)
+        log_file.write(output)
 
         if not output.endswith("\n"):
-            log.write("\n")
+            log_file.write("\n")
 
-        log.write("\n")
+        log_file.write("\n")
 
 
 def execute_scan():
@@ -649,6 +963,8 @@ def scan_library(icon, item):
                 )
 
         except Exception as error:
+
+            log(f"[SCAN] Error: {error!r}")
 
             if not EXIT_EVENT.is_set():
 
@@ -797,24 +1113,6 @@ def get_status_text(item):
     )
 
 
-def start_enabled(item):
-
-    return (
-        cached_service_state() == "Stopped"
-        and not SERVICE_ACTION_LOCK.locked()
-        and not EXIT_EVENT.is_set()
-    )
-
-
-def stop_enabled(item):
-
-    return (
-        cached_service_state() == "Running"
-        and not SERVICE_ACTION_LOCK.locked()
-        and not EXIT_EVENT.is_set()
-    )
-
-
 def scan_enabled(item):
 
     return (
@@ -864,7 +1162,10 @@ def setup_icon(icon):
         daemon=True
     ).start()
 
-    # Start the service automatically when the menu bar application opens.
+    # The first time, start at login (it can be turned off in the menu).
+    first_run_setup()
+
+    # Install the service if needed, and start it.
     auto_start_service(icon)
 
 
@@ -908,14 +1209,12 @@ def main():
 
         pystray.MenuItem(
             "Start server",
-            start_server,
-            enabled=start_enabled
+            start_server
         ),
 
         pystray.MenuItem(
             "Stop server",
-            stop_server,
-            enabled=stop_enabled
+            stop_server
         ),
 
         pystray.MenuItem(
@@ -934,6 +1233,12 @@ def main():
         pystray.MenuItem(
             "Open service log",
             open_log
+        ),
+
+        pystray.MenuItem(
+            "Start at login",
+            toggle_login_item,
+            checked=login_item_checked
         ),
 
         pystray.Menu.SEPARATOR,
