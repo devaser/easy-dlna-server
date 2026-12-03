@@ -378,6 +378,46 @@ def install_service():
     return True, "Easy DLNA Server service installed."
 
 
+def service_definition_outdated():
+
+    """
+    True if the installed LaunchAgent was written by an older version (for
+    example with a longer ThrottleInterval, which makes starting it again
+    wait up to a minute).
+    """
+
+    if not launchd_service.is_installed():
+        return False
+
+    current = launchd_service.installed_throttle_interval()
+
+    return current is not None and current != launchd_service.THROTTLE_INTERVAL
+
+
+def refresh_service_definition():
+
+    """
+    Writes the LaunchAgent again with the current settings. The service is
+    stopped first, because the installer does not reload a service whose
+    port is in use. Returns (success, message).
+    """
+
+    log("[SERVICE] The installed service is from an older version: updating it")
+
+    if get_service_state() == "Running":
+
+        success, message = control_service("stop")
+
+        log(f"[SERVICE] Stop before updating: {success} - {message}")
+
+    success, message = install_service()
+
+    if success:
+        message = "Easy DLNA Server service updated."
+
+    return success, message
+
+
 def start_service():
 
     """
@@ -389,6 +429,8 @@ def start_service():
 
     log(f"[SERVICE] Start requested (state: {state})")
 
+    installed_now = False
+
     if state == "Not installed":
 
         success, message = install_service()
@@ -396,9 +438,14 @@ def start_service():
         if not success:
             return False, message
 
+        installed_now = True
+
     success, message = control_service("start")
 
     log(f"[SERVICE] Start result: {success} - {message}")
+
+    if success and installed_now:
+        message = "Easy DLNA Server service installed and started."
 
     return success, message
 
@@ -498,6 +545,14 @@ def auto_start_service(icon):
             state = read_service_state()
 
             log(f"[SERVICE] Menu bar started (state: {state})")
+
+            if service_definition_outdated():
+
+                should_notify = True
+
+                success, message = refresh_service_definition()
+
+                state = read_service_state()
 
             # Not installed: this is the first time (the package does not
             # install the service), so install it and start it.

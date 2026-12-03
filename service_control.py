@@ -31,8 +31,13 @@ SERVICE_NAME = "EasyDLNAServer"
 # Seconds to wait for the service to reach the requested state.
 SERVICE_TIMEOUT = 30
 
-# Seconds before a launchctl command is given up.
+# Seconds before a launchctl query is given up.
 COMMAND_TIMEOUT = 15
+
+# Seconds before a launchctl start or stop is given up. "kickstart" waits
+# while launchd holds back a service that was started again too soon (its
+# ThrottleInterval), so it needs more time than a query.
+CONTROL_TIMEOUT = 90
 
 POLL_INTERVAL = 0.5
 
@@ -240,14 +245,14 @@ class MacOSBackend:
         self._run = run
         self._sleep = sleep
 
-    def _launchctl(self, command):
+    def _launchctl(self, command, timeout=COMMAND_TIMEOUT):
 
         return self._run(
             command,
             capture_output=True,
             text=True,
             errors="replace",
-            timeout=COMMAND_TIMEOUT,
+            timeout=timeout,
             env=clean_environment()
         )
 
@@ -326,7 +331,7 @@ class MacOSBackend:
 
                 expected = "Stopped"
 
-            result = self._launchctl(command)
+            result = self._launchctl(command, CONTROL_TIMEOUT)
 
             if result.returncode != 0:
 

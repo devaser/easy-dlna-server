@@ -19,8 +19,10 @@ from pathlib import Path
 
 LABEL = "com.devaser.easydlna"
 
-# Seconds launchd waits before it starts the service again after a failure.
-THROTTLE_INTERVAL = 60
+# Seconds launchd waits before it starts the service again, after a failure
+# and also after a stop. "launchctl kickstart" waits for this time when the
+# service is started again soon after its last start, so it is kept short.
+THROTTLE_INTERVAL = 10
 
 
 def plist_path():
@@ -63,6 +65,17 @@ def plist_bytes(program_arguments):
         "StandardErrorPath": str(log_path()),
         "ProcessType": "Background"
     })
+
+
+def installed_throttle_interval():
+    """The ThrottleInterval of the installed plist, or None if unreadable."""
+
+    try:
+        data = plistlib.loads(plist_path().read_bytes())
+    except (OSError, ValueError):
+        return None
+
+    return data.get("ThrottleInterval")
 
 
 def write_plist(program_arguments, dry_run=False):
