@@ -5,7 +5,7 @@
 # PyInstaller spec of "Easy DLNA Server.app" (macOS): the menu bar application
 # and the Settings window, in one application bundle.
 #
-#   Contents/MacOS/menubar             the menu bar application (main program)
+#   Contents/MacOS/easydlna-menubar    the menu bar application (main program)
 #   Contents/MacOS/easydlna-settings   the Settings window (started by menubar)
 #
 # The server itself is not in this bundle: it is the "easydlna" command, built
@@ -34,6 +34,7 @@ menubar_analysis = Analysis(
     datas=[],
     hiddenimports=[
         "pystray._darwin",
+        "PyObjCTools.AppHelper",
         "launchd_service",
         "service_control",
         "platform_paths",
@@ -83,7 +84,7 @@ settings_analysis = Analysis(
 
 # Both programs share the libraries they have in common.
 MERGE(
-    (menubar_analysis, "menubar", "menubar"),
+    (menubar_analysis, "menubar", "easydlna-menubar"),
     (settings_analysis, "shared_folders", "easydlna-settings"),
 )
 
@@ -95,7 +96,7 @@ menubar_exe = EXE(
     menubar_analysis.scripts,
     [],
     exclude_binaries=True,
-    name="menubar",
+    name="easydlna-menubar",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -146,7 +147,7 @@ app = BUNDLE(
     info_plist={
         "CFBundleName": "Easy DLNA Server",
         "CFBundleDisplayName": "Easy DLNA Server",
-        "CFBundleExecutable": "menubar",
+        "CFBundleExecutable": "easydlna-menubar",
         "CFBundleShortVersionString": app_version.__version__,
         "CFBundleVersion": app_version.__version__,
         "NSHumanReadableCopyright": "Copyright (C) 2026 devaser. GPL-3.0-or-later.",

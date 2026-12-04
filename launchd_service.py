@@ -13,6 +13,7 @@ services (a LaunchDaemon) are not supported yet.
 
 import os
 import plistlib
+import shlex
 
 from pathlib import Path
 
@@ -97,9 +98,21 @@ def write_plist(program_arguments, dry_run=False):
 
 
 def bootstrap_command():
-    """Load the service (it starts at once because of RunAtLoad)."""
+    """
+    Enable and load the service (it starts at once because of RunAtLoad).
 
-    return ["launchctl", "bootstrap", domain(), str(plist_path())]
+    launchd keeps a list of disabled services that survives reinstalling the
+    program. Loading a disabled service fails with "Input/output error", so
+    it is enabled first (enabling a service that is enabled does nothing).
+    """
+
+    script = (
+        f"launchctl enable {shlex.quote(target())} && "
+        f"launchctl bootstrap {shlex.quote(domain())} "
+        f"{shlex.quote(str(plist_path()))}"
+    )
+
+    return ["/bin/sh", "-c", script]
 
 
 def bootout_command():

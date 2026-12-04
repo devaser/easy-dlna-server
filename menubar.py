@@ -281,22 +281,48 @@ def notify(icon, message):
     ).start()
 
 
+def on_main_thread(function, *arguments):
+
+    """
+    Runs a function in the main thread. macOS only allows the menu bar icon
+    to be changed from there, and changing it from the other threads (the
+    service actions and the monitor) can leave the application hung.
+    """
+
+    try:
+
+        from PyObjCTools import AppHelper
+
+        AppHelper.callAfter(function, *arguments)
+
+    except Exception:
+
+        function(*arguments)
+
+
+def apply_state(icon, state):
+
+    try:
+
+        icon.title = "Easy DLNA Server - " + state
+
+        icon.update_menu()
+
+    except Exception:
+        pass
+
+
 def refresh_icon(icon):
 
     if EXIT_EVENT.is_set():
         return
 
     try:
-
-        icon.title = (
-            "Easy DLNA Server - "
-            + read_service_state()
-        )
-
-        icon.update_menu()
-
+        state = read_service_state()
     except Exception:
-        pass
+        return
+
+    on_main_thread(apply_state, icon, state)
 
 
 # ---------------------------------------------------------
@@ -671,10 +697,7 @@ def toggle_login_item(icon, item):
             else "Easy DLNA Server will not start when you log in."
         )
 
-        try:
-            icon.update_menu()
-        except Exception:
-            pass
+        on_main_thread(apply_state, icon, cached_service_state())
 
     except OSError as error:
 
@@ -933,6 +956,13 @@ def execute_scan():
         if process.returncode == SCAN_BUSY_EXIT_CODE:
 
             return None, "another library scan is already running."
+
+        if "No valid shared folders" in output:
+
+            return None, (
+                "there are no shared folders to scan. "
+                "Add one in Settings."
+            )
 
         if process.returncode != 0:
 
@@ -1194,8 +1224,7 @@ def monitor_server(icon):
 
                 last_state = state
 
-                icon.title = "Easy DLNA Server - " + state
-                icon.update_menu()
+                on_main_thread(apply_state, icon, state)
 
         except Exception:
             pass

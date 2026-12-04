@@ -81,7 +81,7 @@ if [ ! -x "$BINARY_DIR/easydlna" ]; then
     exit 1
 fi
 
-for program in menubar easydlna-settings; do
+for program in easydlna-menubar easydlna-settings; do
     if [ ! -x "$APP_DIR/Contents/MacOS/$program" ]; then
         echo "error: $APP_DIR/Contents/MacOS/$program not found or not executable" >&2
         exit 1
