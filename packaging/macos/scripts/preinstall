@@ -1,0 +1,50 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 devaser (https://github.com/devaser)
+#
+# Easy DLNA Server - runs as root before the files are installed or replaced.
+#
+# If the menu bar application or the server are running (an update), it closes
+# them so their files can be replaced, and remembers which ones to start
+# again: the postinstall script does that. On a first install nothing is
+# running, so nothing is remembered and nothing is started.
+#
+# It never fails: a problem here must not stop the installation.
+
+STATE=/tmp/easydlna-installer-state
+LABEL=com.devaser.easydlna
+APP_PATTERN="/Easy DLNA Server.app/Contents/MacOS/"
+
+rm -f "$STATE"
+
+# The user who is logged in at the screen: the services belong to this user.
+user=$(stat -f%Su /dev/console 2>/dev/null)
+
+case "$user" in
+    ""|root|loginwindow) exit 0 ;;
+esac
+
+uid=$(id -u "$user" 2>/dev/null) || exit 0
+
+# 1. The menu bar application (and Settings, if it is open).
+if pgrep -f "$APP_PATTERN" >/dev/null 2>&1; then
+    echo app >> "$STATE"
+    pkill -f "$APP_PATTERN" >/dev/null 2>&1
+    sleep 2
+fi
+
+# 2. The server. SIGTERM makes it exit cleanly, so launchd does not restart it.
+if launchctl print "gui/$uid/$LABEL" 2>/dev/null | grep -q "state = running"; then
+    echo service >> "$STATE"
+    launchctl kill SIGTERM "gui/$uid/$LABEL" >/dev/null 2>&1
+
+    # Wait up to 15 seconds for it to stop.
+    waited=0
+    while [ "$waited" -lt 15 ]; do
+        launchctl print "gui/$uid/$LABEL" 2>/dev/null | grep -q "state = running" || break
+        sleep 1
+        waited=$((waited + 1))
+    done
+fi
+
+exit 0

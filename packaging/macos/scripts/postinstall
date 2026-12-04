@@ -1,0 +1,49 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 devaser (https://github.com/devaser)
+#
+# Easy DLNA Server - runs as root after the files are installed.
+#
+# Starts again what the preinstall script closed (the server and the menu bar
+# application), now with the new files. On a first install it does nothing:
+# open "Easy DLNA Server" from Applications once, and it installs the service.
+#
+# It never fails: a problem here must not make the installation fail.
+
+STATE=/tmp/easydlna-installer-state
+LABEL=com.devaser.easydlna
+APP="/Applications/Easy DLNA Server.app"
+
+[ -f "$STATE" ] || exit 0
+
+user=$(stat -f%Su /dev/console 2>/dev/null)
+
+case "$user" in
+    ""|root|loginwindow)
+        rm -f "$STATE"
+        exit 0
+        ;;
+esac
+
+uid=$(id -u "$user" 2>/dev/null) || {
+    rm -f "$STATE"
+    exit 0
+}
+
+# The server. In the background: starting it again soon after it stopped can
+# take a few seconds, and the installer must not wait for that.
+if grep -q service "$STATE"; then
+    (
+        launchctl enable "gui/$uid/$LABEL"
+        launchctl kickstart "gui/$uid/$LABEL"
+    ) >/dev/null 2>&1 &
+fi
+
+# The menu bar application, in the session of the user.
+if grep -q app "$STATE"; then
+    launchctl asuser "$uid" sudo -u "$user" open -a "$APP" >/dev/null 2>&1 || true
+fi
+
+rm -f "$STATE"
+
+exit 0

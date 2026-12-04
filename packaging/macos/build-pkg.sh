@@ -105,8 +105,18 @@ cp -a "$APP_DIR" "$PAYLOAD/Applications/$APP_NAME"
 echo "==> Building the .pkg"
 UNSIGNED="$BUILD/easydlna-unsigned.pkg"
 
+# The installer scripts close the application and the server before the files
+# are replaced, and start them again afterwards (when updating).
+SCRIPTS="$BUILD/scripts"
+mkdir -p "$SCRIPTS"
+
+for script in preinstall postinstall; do
+    install -m 0755 "$HERE/scripts/$script" "$SCRIPTS/$script"
+done
+
 pkgbuild \
     --root "$PAYLOAD" \
+    --scripts "$SCRIPTS" \
     --identifier com.devaser.easydlna \
     --version "$VERSION" \
     --install-location / \
