@@ -98,8 +98,8 @@ To remove the package: `sudo apt remove easydlna` (or `purge` to also delete the
 ## Install on macOS (experimental)
 
 1. Download `easydlna-<version>-<architecture>.pkg` and open it. The package is not signed, so macOS asks you to confirm it (right-click the package, then Open).
-2. Run `easydlna setup` to start the server when you log in.
-3. Open **Easy DLNA Server** from Applications. It has no window: it puts an icon in the menu bar.
+2. Open **Easy DLNA Server** from Applications. It has no window: it puts an icon in the menu bar, and the first time it installs and starts the service for you.
+3. Add your shared folders from the **Settings** item of the menu.
 
 The menu bar icon has the same menu as the Windows tray: the state of the service, start and stop, scan the library, Settings (shared folders and HTTP port), the service log and Quit. Settings saves the folders, scans the library and restarts the server if you change the port. It starts the server if it was stopped.
 
