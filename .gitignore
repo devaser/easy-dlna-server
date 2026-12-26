@@ -36,3 +36,7 @@ config/shared_folders.json
 *.bak
 
 compilar.txt
+RESUMEN_PARA_CONTINUAR.MD
+
+# Local test tools
+tools/
