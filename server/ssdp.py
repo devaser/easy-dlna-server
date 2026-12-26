@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 
+import app_version
 from app_settings import get_http_port
 from server.device import DEVICE_UUID
 
@@ -21,7 +22,7 @@ CONTENT_DIRECTORY = (
     "urn:schemas-upnp-org:service:ContentDirectory:1"
 )
 
-SERVER_NAME = "Windows/10 UPnP/1.1 Easy DLNA Server/0.3"
+SERVER_NAME = f"Windows/10 UPnP/1.1 Easy DLNA Server/{app_version.__version__}"
 HTTP_PORT = get_http_port()
 
 # Seconds between checks of the network interfaces. The server does not need

@@ -41,7 +41,7 @@ EXE_DIR = (
     else BASE_DIR / "dist"
 )
 
-SETTINGS_SCRIPT = BASE_DIR / "shared_folders.py"
+SETTINGS_SCRIPT = BASE_DIR / "settings_window.py"
 SETTINGS_EXECUTABLE = EXE_DIR / "EasyDLNASettings.exe"
 
 SCAN_SCRIPT = BASE_DIR / "scan_library.py"

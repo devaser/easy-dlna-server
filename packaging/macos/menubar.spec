@@ -58,7 +58,7 @@ menubar_analysis = Analysis(
 # ---------------------------------------------------------
 
 settings_analysis = Analysis(
-    [os.path.join(ROOT, "shared_folders.py")],
+    [os.path.join(ROOT, "settings_window.py")],
     pathex=[ROOT],
     binaries=[],
     datas=[],
@@ -85,7 +85,7 @@ settings_analysis = Analysis(
 # Both programs share the libraries they have in common.
 MERGE(
     (menubar_analysis, "menubar", "easydlna-menubar"),
-    (settings_analysis, "shared_folders", "easydlna-settings"),
+    (settings_analysis, "settings_window", "easydlna-settings"),
 )
 
 menubar_pyz = PYZ(menubar_analysis.pure)

@@ -175,13 +175,18 @@ def sort_subtitles(video_path, rows):
     return sorted(rows, key=sort_key)
 
 
-def subtitle_file_name(video_path, subtitle_path):
+def subtitle_file_name(video_path, subtitle_path, language="und"):
     """
     File name shown in the subtitle URL, with the language when the file
-    has one: "es.srt", "en.forced.srt" or "subtitle.srt".
+    has one: "es.srt", "en.forced.srt" or "subtitle.srt". A subtitle
+    without a language in its name (the main one that was extracted, which
+    a Samsung TV reads) gets the language that the database has for it.
     """
 
     suffix = subtitle_suffix(video_path, subtitle_path)
+
+    if not suffix and language and language.casefold() != "und":
+        suffix = language
 
     safe = re.sub(
         r"[^A-Za-z0-9_.-]",
@@ -196,7 +201,7 @@ def get_subtitle_entries(conn, media_id, video_path):
 
     rows = conn.execute(
         """
-        SELECT id, subtitle_path
+        SELECT id, subtitle_path, language
         FROM subtitles
         WHERE media_id = ?
         """,
@@ -206,9 +211,9 @@ def get_subtitle_entries(conn, media_id, video_path):
     return [
         (
             subtitle_id,
-            subtitle_file_name(video_path, subtitle_path)
+            subtitle_file_name(video_path, subtitle_path, language)
         )
-        for subtitle_id, subtitle_path
+        for subtitle_id, subtitle_path, language
         in sort_subtitles(video_path, rows)
     ]
 

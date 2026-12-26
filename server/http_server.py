@@ -8,9 +8,12 @@ from pathlib import Path
 
 from aiohttp import web
 
+import app_version
 import power
 from app_settings import get_http_port
 from database.db import get_media, connect
+from media.mkv_hide import apply_patches
+from media.mkv_patches import get_patches
 from server.upnp import (
     handle_content_directory,
     content_directory_description,
@@ -209,10 +212,13 @@ def parse_range(range_header, file_size):
 
 
 async def stream_file(request, file_path, content_type,
-                      extra_headers=None, keep_awake=False):
+                      extra_headers=None, keep_awake=False, patches=None):
 
     # keep_awake: while the file is being sent, ask Windows not to go to
     # sleep (see power.py). Used for media files, not for small subtitles.
+    #
+    # patches: sorted list of (offset, byte) that change bytes of the file
+    # as it is sent, without changing its size (see media/mkv_hide.py).
 
     file_path = Path(file_path)
 
@@ -297,6 +303,7 @@ async def stream_file(request, file_path, content_type,
         await response.prepare(request)
 
         remaining = content_length
+        position = start
 
         while remaining > 0:
 
@@ -310,8 +317,12 @@ async def stream_file(request, file_path, content_type,
             if not chunk:
                 break
 
+            if patches:
+                chunk = apply_patches(chunk, position, patches)
+
             await response.write(chunk)
 
+            position += len(chunk)
             remaining -= len(chunk)
 
         await response.write_eof()
@@ -406,12 +417,34 @@ async def stream_media(request):
                 f"media {media_id}: {subtitle_url}"
             )
 
+    # Changes to the header of MKV files as they are sent: image subtitles
+    # (PGS...) hidden and language codes fixed for Samsung TVs, when those
+    # options are on (see media/mkv_patches.py).
+    patches = await asyncio.to_thread(
+        get_patches,
+        media_id,
+        file_path
+    )
+
+    if patches and request.method != "HEAD":
+
+        # One line per playback, not one per range request of the TV.
+        range_header = request.headers.get("Range", "")
+
+        if not range_header or range_header.startswith("bytes=0-"):
+            print(
+                f"[MKV] Changing the header of media {media_id} "
+                f"({len(patches)} changes)",
+                flush=True
+            )
+
     return await stream_file(
         request,
         file_path,
         media[5] or "application/octet-stream",
         extra_headers,
-        keep_awake=True
+        keep_awake=True,
+        patches=patches
     )
 
 
@@ -480,7 +513,7 @@ async def device_description(request):
         <friendlyName>Easy DLNA Server</friendlyName>
         <manufacturer>devaser</manufacturer>
         <modelName>Easy DLNA Server</modelName>
-        <modelNumber>0.3</modelNumber>
+        <modelNumber>{app_version.__version__}</modelNumber>
         <UDN>{DEVICE_UUID}</UDN>
         <serviceList>
             <service>
@@ -566,7 +599,7 @@ async def connection_manager_control(request):
         content_type="text/xml",
         headers={
             "EXT": "",
-            "Server": "Python/3 UPnP/1.0 EasyDLNA/0.3",
+            "Server": f"Python/3 UPnP/1.0 EasyDLNA/{app_version.__version__}",
             "Content-Length": str(len(xml.encode("utf-8")))
         }
     )
@@ -577,7 +610,7 @@ async def health(request):
     return web.json_response({
         "server": "Easy DLNA Server",
         "status": "running",
-        "version": "0.3"
+        "version": app_version.__version__
     })
 
 

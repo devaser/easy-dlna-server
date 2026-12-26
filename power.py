@@ -50,6 +50,10 @@ REASON_TEXT = "Easy DLNA Server is streaming media"
 # transfer ends so short gaps do not allow sleep.
 GRACE_SECONDS = 300
 
+# For is_streaming(): a TV opens and closes connections all the time, so the
+# server counts as busy until this many seconds after the last transfer ends.
+BUSY_QUIET_SECONDS = 30
+
 # After a failure to start sleep prevention, wait before trying again, so a TV
 # that opens many connections does not cause a flood of attempts and messages.
 RETRY_SECONDS = 60
@@ -446,6 +450,23 @@ class SleepInhibitor:
 
         self._changed.set()
 
+    def is_busy(self, quiet_seconds):
+
+        """
+        True while a transfer is active, or if the last one ended less than
+        quiet_seconds ago.
+        """
+
+        with self._lock:
+
+            if self._active > 0:
+                return True
+
+            if self._idle_since is None:
+                return False
+
+            return time.monotonic() - self._idle_since < quiet_seconds
+
     @contextmanager
     def streaming(self):
 
@@ -564,3 +585,9 @@ def stream_finished():
 
 def streaming():
     return inhibitor.streaming()
+
+
+def is_streaming():
+    """True while media is being sent, or was sent a few seconds ago."""
+
+    return inhibitor.is_busy(BUSY_QUIET_SECONDS)

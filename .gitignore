@@ -34,3 +34,5 @@ config/shared_folders.json
 
 # Backups
 *.bak
+
+compilar.txt

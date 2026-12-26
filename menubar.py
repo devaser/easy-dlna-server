@@ -47,9 +47,9 @@ BASE_DIR = (
 )
 
 # Settings is a separate program. In the application bundle it is next to
-# this one; from source it is shared_folders.py.
+# this one; from source it is settings_window.py.
 SETTINGS_EXECUTABLE = BASE_DIR / "easydlna-settings"
-SETTINGS_SCRIPT = BASE_DIR / "shared_folders.py"
+SETTINGS_SCRIPT = BASE_DIR / "settings_window.py"
 
 # Where the packages install the "easydlna" command. An application started
 # from Finder has a short PATH, so these are tried after the PATH.

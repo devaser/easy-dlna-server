@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from database.db import connect, get_shared_folders
+from media.sub_extract import ensure_schema, forget_media
 
 
 MIME_TYPES = {
@@ -94,6 +95,8 @@ def scan_library():
         )
 
     conn = connect()
+
+    ensure_schema(conn)
 
     videos_found = 0
     subtitles_found = 0
@@ -203,7 +206,7 @@ def scan_library():
                             """
                             SELECT id, subtitle_path
                             FROM subtitles
-                            WHERE media_id = ?
+                            WHERE media_id = ? AND source = 'folder'
                             """,
                             (media_id,)
                         ).fetchall()
@@ -224,7 +227,7 @@ def scan_library():
                         subtitles_found += len(subtitle_paths)
                         pending += 1
 
-                        if pending >= 200:
+                        if pending >= 25:
                             conn.commit()
                             pending = 0
 
@@ -259,6 +262,10 @@ def scan_library():
 
                 for media_id, old_path in existing_media:
                     if normalize_path(old_path) not in scanned_paths:
+
+                        # The subtitles that were extracted for it go too.
+                        forget_media(conn, media_id)
+
                         conn.execute(
                             """
                             DELETE FROM media

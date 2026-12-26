@@ -5,7 +5,7 @@
 
 
 a = Analysis(
-    ['shared_folders.py'],
+    ['settings_window.py'],
     pathex=[],
     binaries=[],
     datas=[],

@@ -3,11 +3,14 @@
 
 import asyncio
 import os
+import threading
 
+import app_version
 import power
 
 from app_settings import get_http_port
 from database.db import CONFIG_FILE, initialize, get_shared_folders
+from media.mkv_patches import run_forever as analyse_mkv_files
 from media.scanner import scan_library
 from server.http_server import start_http_server
 from server.device import DEVICE_UUID
@@ -15,7 +18,7 @@ from server.ssdp import start_ssdp
 
 
 SERVER_NAME = "Easy DLNA Server"
-SERVER_VERSION = "0.3"
+SERVER_VERSION = app_version.__version__
 
 # Seconds between checks of shared_folders.json while the server runs.
 FOLDERS_CHECK_INTERVAL = 5
@@ -154,6 +157,7 @@ async def main(stop_event=None):
     notify_socket = None
     notify_task = None
     folders_task = None
+    mkv_stop = threading.Event()
 
     # Keeps Windows awake while media is being streamed (see power.py).
     power.start()
@@ -173,6 +177,17 @@ async def main(stop_event=None):
         # 6. Watch the shared folders configuration
         folders_task = asyncio.create_task(watch_shared_folders())
 
+        # 7. Analyse the MKV files in the background (only when the option
+        # that hides the image subtitles is on). It does not start a new
+        # file while media is being played.
+        threading.Thread(
+            target=analyse_mkv_files,
+            args=(mkv_stop,),
+            kwargs={"busy": power.is_streaming},
+            name="MkvAnalysis",
+            daemon=True
+        ).start()
+
         print()
         print("=" * 50)
         print(f"          {SERVER_NAME} RUNNING")
@@ -186,6 +201,7 @@ async def main(stop_event=None):
 
         print("[OK] External SRT subtitles")
         print("[OK] Playback bookmarks")
+        print("[OK] MKV analysis (background, when enabled in Settings)")
         print(f"[OK] HTTP server: port {get_http_port()}")
         print("[OK] SSDP service: port 1900")
         print("[OK] SSDP NOTIFY announcements")
@@ -203,6 +219,10 @@ async def main(stop_event=None):
         print(f"\n[INFO] Shutting down {SERVER_NAME}...")
 
         power.stop()
+
+        # The analysis of a big file cannot be interrupted: it is a daemon
+        # thread, so it does not hold the server back.
+        mkv_stop.set()
 
         for task in (folders_task, notify_task):
 
