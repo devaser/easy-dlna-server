@@ -345,7 +345,17 @@ def store_media(conn, media_id, video, prepared, options):
             print(f"[SUBS] {path.name} already exists: left as it is.", flush=True)
             continue
 
-        write_srt(path, lines)
+        try:
+            write_srt(path, lines)
+
+        except OSError as error:
+
+            # For example a folder that the program may not write to (macOS
+            # asks for permission, and a system service may not have it). It
+            # is said once: it is tried again when the video or the options
+            # change.
+            print(f"[SUBS] Could not write {path}: {error}", flush=True)
+            continue
 
         conn.execute(
             """

@@ -6,4 +6,4 @@ Version of Easy DLNA Server for the command line and for the Linux and macOS
 packages. Keep it in step with MyAppVersion in EasyDLNASetup.iss.
 """
 
-__version__ = "0.5.0"
+__version__ = "0.5.1"

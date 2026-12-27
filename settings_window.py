@@ -248,6 +248,33 @@ def language_labels(current_code):
     return labels
 
 
+def make_help_label(parent):
+
+    """
+    The blue "?" that shows an explanation when the mouse stays over it. The
+    cursor is optional: not every system (macOS, for example) has all the
+    cursors that Tk names, and a missing one must not stop the window.
+    """
+
+    label = ttk.Label(
+        parent,
+        text="?",
+        font=("Segoe UI", 10, "bold"),
+        foreground="#1a5fb4"
+    )
+
+    for cursor in ("question_arrow", "pointinghand", "hand2"):
+
+        try:
+            label.configure(cursor=cursor)
+            break
+
+        except tk.TclError:
+            continue
+
+    return label
+
+
 class ScrollableFrame(ttk.Frame):
 
     """A frame with a scroll bar for content that is taller than the window."""
@@ -585,13 +612,7 @@ class SharedFoldersApp:
             variable=self.hide_var
         ).pack(side="left")
 
-        help_label = ttk.Label(
-            hide_row,
-            text="?",
-            font=("Segoe UI", 10, "bold"),
-            foreground="#1a5fb4",
-            cursor="question_arrow"
-        )
+        help_label = make_help_label(hide_row)
         help_label.pack(side="left", padx=(8, 0))
 
         HoverTip(help_label, HIDE_PGS_HELP)
@@ -615,13 +636,7 @@ class SharedFoldersApp:
             variable=self.fix_var
         ).pack(side="left")
 
-        fix_help = ttk.Label(
-            fix_row,
-            text="?",
-            font=("Segoe UI", 10, "bold"),
-            foreground="#1a5fb4",
-            cursor="question_arrow"
-        )
+        fix_help = make_help_label(fix_row)
         fix_help.pack(side="left", padx=(8, 0))
 
         HoverTip(fix_help, FIX_LANGUAGE_HELP)
@@ -657,13 +672,7 @@ class SharedFoldersApp:
             command=self.update_extract_state
         ).pack(side="left")
 
-        extract_help = ttk.Label(
-            extract_row,
-            text="?",
-            font=("Segoe UI", 10, "bold"),
-            foreground="#1a5fb4",
-            cursor="question_arrow"
-        )
+        extract_help = make_help_label(extract_row)
         extract_help.pack(side="left", padx=(8, 0))
 
         HoverTip(extract_help, EXTRACT_HELP)
@@ -783,13 +792,7 @@ class SharedFoldersApp:
         clean_check.pack(side="left")
         self.extract_widgets.append(clean_check)
 
-        clean_help = ttk.Label(
-            clean_row,
-            text="?",
-            font=("Segoe UI", 10, "bold"),
-            foreground="#1a5fb4",
-            cursor="question_arrow"
-        )
+        clean_help = make_help_label(clean_row)
         clean_help.pack(side="left", padx=(8, 0))
 
         HoverTip(clean_help, CLEAN_HELP)
