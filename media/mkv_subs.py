@@ -30,6 +30,7 @@ import os
 import re
 import sys
 import time
+import zlib
 
 from collections import Counter
 from dataclasses import dataclass
@@ -45,6 +46,18 @@ ID_FLAG_DEFAULT = 0x88
 ID_FLAG_FORCED = 0x55AA
 ID_FLAG_HEARING_IMPAIRED = 0x55AB
 ID_BLOCK_DURATION = 0x9B
+ID_CONTENT_ENCODINGS = 0x6D80
+ID_CONTENT_ENCODING = 0x6240
+ID_ENCODING_ORDER = 0x5031
+ID_ENCODING_SCOPE = 0x5032
+ID_ENCODING_TYPE = 0x5033
+ID_CONTENT_COMPRESSION = 0x5034
+ID_COMPRESSION_ALGO = 0x4254
+ID_COMPRESSION_SETTINGS = 0x4255
+
+# The compressions of a track that can be undone.
+COMPRESSION_ZLIB = 0
+HEADER_STRIPPING = 3
 
 TEXT_CODEC_IDS = {
     "S_TEXT/UTF8",
@@ -96,6 +109,10 @@ class SubTrack:
     default: bool = False
     forced: bool = False
     hearing_impaired: bool = False
+
+    # How the blocks are stored: (algorithm, settings) in the order in which
+    # they must be undone. None if it is something that cannot be read.
+    encodings: tuple = ()
 
     @property
     def is_ass(self):
@@ -161,6 +178,102 @@ class SubTrack:
 # TRACKS
 # ---------------------------------------------------------
 
+def children(data, start, end):
+
+    """(identifier, value start, value end) of the elements in a range."""
+
+    for identifier, position, header, size in mkv_hide.elements(
+        data, start, end
+    ):
+        yield identifier, position + header, position + header + size
+
+
+def parse_encodings(data, start, end):
+
+    """
+    The compressions of the blocks of a track, in the order in which they
+    must be undone, or None if the track is encrypted or uses a compression
+    that is not supported.
+    """
+
+    found = []
+
+    for identifier, first, last in children(data, start, end):
+
+        if identifier != ID_CONTENT_ENCODING:
+            continue
+
+        order = 0
+        scope = 1
+        kind = 0
+        algorithm = COMPRESSION_ZLIB
+        settings = b""
+
+        for item, item_start, item_end in children(data, first, last):
+
+            value = data[item_start:item_end]
+
+            if item == ID_ENCODING_ORDER:
+                order = int.from_bytes(value, "big")
+
+            elif item == ID_ENCODING_SCOPE:
+                scope = int.from_bytes(value, "big")
+
+            elif item == ID_ENCODING_TYPE:
+                kind = int.from_bytes(value, "big")
+
+            elif item == ID_CONTENT_COMPRESSION:
+
+                for inner, inner_start, inner_end in children(
+                    data, item_start, item_end
+                ):
+
+                    if inner == ID_COMPRESSION_ALGO:
+                        algorithm = int.from_bytes(
+                            data[inner_start:inner_end], "big"
+                        )
+
+                    elif inner == ID_COMPRESSION_SETTINGS:
+                        settings = bytes(data[inner_start:inner_end])
+
+        # Bit 1 of the scope: the encoding applies to the blocks.
+        if not scope & 1:
+            continue
+
+        if kind != 0 or algorithm not in (COMPRESSION_ZLIB, HEADER_STRIPPING):
+            return None
+
+        found.append((order, algorithm, settings))
+
+    # The one with the highest order was applied last: it is undone first.
+    found.sort(key=lambda encoding: encoding[0], reverse=True)
+
+    return tuple((algorithm, settings) for _, algorithm, settings in found)
+
+
+def decode_block(data, encodings):
+
+    """The original data of a block. Raises ValueError if it is damaged."""
+
+    for algorithm, settings in encodings:
+
+        if algorithm == HEADER_STRIPPING:
+            data = settings + data
+            continue
+
+        decompressor = zlib.decompressobj()
+
+        try:
+            data = decompressor.decompress(data, MAX_BLOCK_SIZE)
+
+        except zlib.error as error:
+            raise ValueError(f"Damaged compressed block ({error})") from error
+
+        if not decompressor.eof:
+            raise ValueError("Compressed block incomplete or too big")
+
+    return data
+
 def parse_track(data, start, end):
 
     track = SubTrack()
@@ -199,6 +312,11 @@ def parse_track(data, start, end):
 
         elif identifier == ID_FLAG_HEARING_IMPAIRED:
             track.hearing_impaired = int.from_bytes(value, "big") != 0
+
+        elif identifier == ID_CONTENT_ENCODINGS:
+            track.encodings = parse_encodings(
+                data, value_start, value_start + size
+            )
 
     return kind, track
 
@@ -285,6 +403,7 @@ def read_text_tracks(path):
                             if (
                                 kind == mkv_hide.TRACK_TYPE_SUBTITLE
                                 and track.codec in TEXT_CODEC_IDS
+                                and track.encodings is not None
                             ):
                                 tracks.append(track)
 
@@ -636,28 +755,11 @@ def clean_codes(text):
     return "\n".join(line for line in lines if line).strip()
 
 
-def extract(path, tracks, scale):
+def read_lines(path, by_number, scale, blocks, clusters):
 
-    """
-    The lines of the tracks: returns ({track number: [(start, end, text)]},
-    method) with the times in milliseconds and the method used to find the
-    blocks ("index" or "walk").
-    """
+    """The raw lines of the tracks, read from the blocks that were located."""
 
-    by_number = {track.number: track for track in tracks}
-    numbers = set(by_number)
-
-    method = "index"
-
-    located = mkv_cues.locate_blocks(path, numbers)
-
-    if located is None:
-        method = "walk"
-        located = walk_blocks(path, numbers)
-
-    blocks, clusters = located
-
-    raw = {number: [] for number in numbers}
+    raw = {number: [] for number in by_number}
 
     with open(path, "rb") as source:
 
@@ -677,6 +779,8 @@ def extract(path, tracks, scale):
 
             end = None if duration is None else start + duration * scale / 1000000
 
+            data = decode_block(data, by_number[track].encodings)
+
             if by_number[track].is_ass:
                 text = ass_text(data)
             else:
@@ -684,6 +788,39 @@ def extract(path, tracks, scale):
 
             if text:
                 raw[track].append((start, end, text))
+
+    return raw
+
+
+def extract(path, tracks, scale):
+
+    """
+    The lines of the tracks: returns ({track number: [(start, end, text)]},
+    method) with the times in milliseconds and the method used to find the
+    blocks ("index" or "walk").
+    """
+
+    by_number = {track.number: track for track in tracks}
+    numbers = set(by_number)
+
+    method = "index"
+
+    located = mkv_cues.locate_blocks(path, numbers)
+
+    raw = None
+
+    if located is not None:
+
+        try:
+            raw = read_lines(path, by_number, scale, *located)
+
+        except (ValueError, IndexError):
+            # The index points to something wrong: walk through the file.
+            pass
+
+    if raw is None:
+        method = "walk"
+        raw = read_lines(path, by_number, scale, *walk_blocks(path, numbers))
 
     result = {}
 
