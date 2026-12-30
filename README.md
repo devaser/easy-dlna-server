@@ -259,8 +259,8 @@ GitHub Actions builds and tests every package. To make a release:
 2. Commit, then create and push the tag:
 
    ```
-   git tag v0.5.1
-   git push origin main v0.5.1
+   git tag v0.5.2
+   git push origin main v0.5.2
    ```
 
 3. The **Release** workflow builds the Windows installer, the `.deb` packages for amd64 and arm64, and the macOS `.pkg` packages for Apple silicon and Intel. It installs each package and checks that the server answers (on macOS it also checks that the menu bar app is installed). If everything passes, it creates a **draft** release with the files and a `SHA256SUMS.txt`. Review it on GitHub and publish it.
